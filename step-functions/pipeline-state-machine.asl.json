@@ -1,13 +1,18 @@
 {
-  "Comment": "DEH HOF Lyft Pipeline - runs NYCTLC ingestion, raw-to-curated, and curated-to-aggregated Glue jobs in sequence. Triggered by Lambda on S3 file arrival.",
+  "Comment": "DEH HOF Lyft Pipeline - Event-driven. Triggered by Lambda on S3 file arrival. Runs NYCTLC ingestion, raw-to-curated, and curated-to-aggregated Glue jobs in sequence.",
   "StartAt": "Ingestion",
   "States": {
+
     "Ingestion": {
       "Type": "Task",
-      "Comment": "Glue Python Shell job - downloads NYCTLC HVFHV data to the raw layer.",
-      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Comment": "Glue Python Shell job - downloads NYCTLC HVFHV data to the raw S3 layer.",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync:2",
       "Parameters": {
-        "JobName": "mission-deh-hof-nyctlc-ingestion"
+        "JobName": "mission-deh-hof-nyctlc-ingestion",
+        "Arguments": {
+          "--trigger_bucket.$": "$.trigger_bucket",
+          "--trigger_key.$": "$.trigger_key"
+        }
       },
       "ResultPath": "$.ingestionResult",
       "Retry": [
@@ -31,12 +36,17 @@
       ],
       "Next": "RawToCurated"
     },
+
     "RawToCurated": {
       "Type": "Task",
-      "Comment": "Glue Spark job - transforms raw HVFHV data into the curated layer.",
-      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Comment": "Glue Spark job - filters raw HVFHV data, adds derived columns, joins zones, writes to curated layer.",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync:2",
       "Parameters": {
-        "JobName": "mission-deh-hof-raw-to-curated-etl"
+        "JobName": "mission-deh-hof-raw-to-curated-etl",
+        "Arguments": {
+          "--trigger_bucket.$": "$.trigger_bucket",
+          "--trigger_key.$": "$.trigger_key"
+        }
       },
       "ResultPath": "$.rawToCuratedResult",
       "Retry": [
@@ -60,12 +70,17 @@
       ],
       "Next": "CuratedToAggregated"
     },
+
     "CuratedToAggregated": {
       "Type": "Task",
-      "Comment": "Glue Spark job - builds aggregate tables from the curated layer.",
-      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Comment": "Glue Spark job - builds daily borough, hourly pattern, and route aggregate tables from curated layer.",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync:2",
       "Parameters": {
-        "JobName": "mission-deh-hof-curated-to-aggregated-etl"
+        "JobName": "mission-deh-hof-curated-to-aggregated-etl",
+        "Arguments": {
+          "--trigger_bucket.$": "$.trigger_bucket",
+          "--trigger_key.$": "$.trigger_key"
+        }
       },
       "ResultPath": "$.curatedToAggregatedResult",
       "Retry": [
@@ -89,15 +104,18 @@
       ],
       "Next": "PipelineSucceeded"
     },
+
     "PipelineSucceeded": {
       "Type": "Succeed",
-      "Comment": "All three Glue jobs completed successfully."
+      "Comment": "All three Glue jobs completed successfully. Data is available in the aggregated layer."
     },
+
     "PipelineFailed": {
       "Type": "Fail",
-      "Comment": "One of the Glue jobs failed. See the error field in the execution input for details.",
+      "Comment": "A Glue job in the pipeline failed. Check the execution history and the mission-deh-hof-job-audit DynamoDB table.",
       "Error": "PipelineFailed",
-      "Cause": "A Glue job in the pipeline failed. Check the execution history and the mission-deh-hof-job-audit DynamoDB table."
+      "Cause": "A Glue job failed. See $.error in the execution input for the error details, and check the mission-deh-hof-job-audit DynamoDB table for per-job audit records."
     }
+
   }
 }

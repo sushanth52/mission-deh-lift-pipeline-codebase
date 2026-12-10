@@ -16,16 +16,29 @@ import os
 def lambda_handler(event, context):
     sfn = boto3.client('stepfunctions')
     state_machine_arn = os.environ['STATE_MACHINE_ARN']
-    
-    for record in event['Records']:
-        bucket = record['s3']['bucket']['name']
-        key = record['s3']['object']['key']
-        print(f"New file detected: s3://{bucket}/{key}")
-    
+
+    # Extract the S3 trigger details from the event
+    record = event['Records'][0]
+    bucket = record['s3']['bucket']['name']
+    key = record['s3']['object']['key']
+
+    print(f"New file detected: s3://{bucket}/{key}")
+    print(f"Starting Step Function: {state_machine_arn}")
+
+    # Pass the trigger file details into the state machine input.
+    # The Step Function forwards these to each Glue job as job arguments.
+    sfn_input = {
+        "trigger_bucket": bucket,
+        "trigger_key": key
+    }
+
     response = sfn.start_execution(
         stateMachineArn=state_machine_arn,
-        input=json.dumps({"trigger": "s3_event", "source_file": key})
+        input=json.dumps(sfn_input)
     )
-    
-    print(f"Started Step Function execution: {response['executionArn']}")
-    return {"statusCode": 200, "executionArn": response['executionArn']}
+
+    print(f"Started execution: {response['executionArn']}")
+    return {
+        "statusCode": 200,
+        "executionArn": response['executionArn']
+    }
